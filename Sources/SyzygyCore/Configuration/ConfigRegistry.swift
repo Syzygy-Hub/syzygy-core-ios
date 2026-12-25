@@ -25,6 +25,12 @@ public struct ConfigKey<Value: Sendable>: Sendable {
     }
 }
 
+/// Errors thrown when reading configuration.
+public enum ConfigError: Error, Sendable, Equatable {
+    /// The stored value cannot be read as the key's type.
+    case typeMismatch(key: String, expected: String, actual: String)
+}
+
 /// In-memory configuration registry with typed access and environment-specific overlays.
 public final class ConfigRegistry: @unchecked Sendable {
     private let lock = NSLock()
@@ -47,43 +53,22 @@ public final class ConfigRegistry: @unchecked Sendable {
 
     /// Returns the value for a key: environment-specific value > global value > default.
     ///
-    /// If a stored value cannot be cast to `V`, a diagnostic message is printed and
-    /// resolution falls through to the next tier. This prevents silent wrong-type
-    /// values from being returned while avoiding a crash in production.
     /// - Parameter key: The configuration key to look up.
     /// - Returns: The resolved value.
-    public func get<V>(_ key: ConfigKey<V>) -> V {
+    /// - Throws: `ConfigError.typeMismatch` if the stored value is not a `Value`.
+    public func get<Value>(_ key: ConfigKey<Value>) throws -> Value {
         lock.lock()
-        defer { lock.unlock() }
-        if let rawEnv = envValues[_environment]?[key.name] {
-            guard let envVal = rawEnv as? V else {
-                print("[SyzygyCore] ConfigRegistry: type mismatch for env-specific" +
-                    " value of '\(key.name)' in \(_environment)" +
-                    " — stored \(type(of: rawEnv)), expected \(V.self). Falling through.")
-                // fall through to global
-                if let rawGlobal = globalValues[key.name] {
-                    guard let global = rawGlobal as? V else {
-                        print("[SyzygyCore] ConfigRegistry: type mismatch for global" +
-                            " value of '\(key.name)' — stored \(type(of: rawGlobal))," +
-                            " expected \(V.self). Using default.")
-                        return key.defaultValue
-                    }
-                    return global
-                }
-                return key.defaultValue
-            }
-            return envVal
+        let stored = envValues[_environment]?[key.name] ?? globalValues[key.name]
+        lock.unlock()
+        guard let stored else { return key.defaultValue }
+        guard let value = stored as? Value else {
+            throw ConfigError.typeMismatch(
+                key: key.name,
+                expected: String(describing: Value.self),
+                actual: String(describing: type(of: stored))
+            )
         }
-        if let rawGlobal = globalValues[key.name] {
-            guard let global = rawGlobal as? V else {
-                print("[SyzygyCore] ConfigRegistry: type mismatch for global" +
-                    " value of '\(key.name)' — stored \(type(of: rawGlobal))," +
-                    " expected \(V.self). Using default.")
-                return key.defaultValue
-            }
-            return global
-        }
-        return key.defaultValue
+        return value
     }
 
     /// Sets a global value for a key (applies to all environments unless overridden).

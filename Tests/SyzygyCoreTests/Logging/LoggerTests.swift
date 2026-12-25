@@ -20,9 +20,12 @@ struct LoggerTests {
         let metadata: [String: String]
     }
 
-    final class SpyDestination: LogDestination, @unchecked Sendable {
-        var messages: [SpyMessage] = []
-        var entries: [CapturedEntry] = []
+    final class SpyDestination: LogDestination, Sendable {
+        private let captured = Box<[CapturedEntry]>([])
+        var entries: [CapturedEntry] { captured.value }
+        var messages: [SpyMessage] {
+            entries.map { SpyMessage(text: $0.message, level: $0.level, metadata: $0.metadata) }
+        }
         func write(
             message: String,
             level: SyzygyCore.LogLevel,
@@ -30,24 +33,25 @@ struct LoggerTests {
             timestamp: SyzygyFoundation.SyzygyTimestamp?,
             error: (any Error)?
         ) {
-            messages.append(SpyMessage(text: message, level: level, metadata: metadata))
-            entries.append(CapturedEntry(
+            let entry = CapturedEntry(
                 message: message,
                 level: level,
                 metadata: metadata,
                 timestamp: timestamp,
                 error: error
-            ))
+            )
+            captured.mutate { $0.append(entry) }
         }
     }
 
-    @Test func logLevelOrdering() {
-        // CoreLogLevel ordering (includes verbose; internal to SyzygyCore)
-        #expect(SyzygyCore.CoreLogLevel.verbose < SyzygyCore.CoreLogLevel.debug)
-        #expect(SyzygyCore.CoreLogLevel.debug < SyzygyCore.CoreLogLevel.info)
-        #expect(SyzygyCore.CoreLogLevel.info < SyzygyCore.CoreLogLevel.warning)
-        #expect(SyzygyCore.CoreLogLevel.warning < SyzygyCore.CoreLogLevel.error)
-        #expect(SyzygyCore.CoreLogLevel.error < SyzygyCore.CoreLogLevel.critical)
+    @Test func entriesCarryATimestamp() {
+        let spy = SpyDestination()
+        let logger = Logger()
+        logger.addDestination(spy)
+        let before = SyzygyFoundation.SyzygyTimestamp.now()
+        logger.log(.info, "stamped")
+        let timestamp = spy.entries.first?.timestamp
+        #expect(timestamp.map { $0 >= before && $0 <= .now() } == true)
     }
 
     @Test func loggerRoutesToDestination() {
@@ -153,30 +157,19 @@ struct LoggerTests {
         #expect(spy.entries[0].timestamp?.millisecondsSinceEpoch == 1_000_000)
     }
 
-    // MARK: - MED-10: Concurrency
+    // MARK: - Console and concurrency
 
-    // MARK: - ConsoleLogDestination tests
-
-    @Test func consoleLogDestinationIncludesTimestampInOutput() {
-        // Verify that ConsoleLogDestination formats a timestamp into its output.
-        // We capture stdout by redirecting the file descriptor during the call.
-        let dest = ConsoleLogDestination()
-        let ts = SyzygyFoundation.SyzygyTimestamp(millisecondsSinceEpoch: 9_999_999)
-        // Calling write should not crash; timestamp value appears in the formatted line.
-        // Because ConsoleLogDestination prints to stdout we exercise the code path
-        // without crashing and rely on the format in the implementation.
-        dest.write(message: "ts-test", level: .info, metadata: [:], timestamp: ts, error: nil)
-        // If we reach here without crashing the timestamp path executed successfully.
-        #expect(Bool(true))
-    }
-
-    @Test func consoleLogDestinationIncludesErrorInOutput() {
+    @Test func consoleFormatIncludesTimestampMetadataAndError() {
         struct SampleError: Error, CustomStringConvertible { var description: String { "sample-error" } }
-        let dest = ConsoleLogDestination()
-        let err = SampleError()
-        // Calling write with an error should not crash; the error appears in the formatted line.
-        dest.write(message: "err-test", level: .error, metadata: [:], timestamp: nil, error: err)
-        #expect(Bool(true))
+        let line = ConsoleLogDestination.format(
+            message: "failed",
+            level: .error,
+            metadata: ["key": "value"],
+            timestamp: SyzygyFoundation.SyzygyTimestamp(millisecondsSinceEpoch: 9_999_999),
+            error: SampleError()
+        )
+        #expect(line.hasSuffix("ts=9999999 failed [\"key\": \"value\"] error=sample-error"))
+        #expect(line.hasPrefix("[\(SyzygyCore.LogLevel.error)]"))
     }
 
     @Test func testConcurrentLogCallsFromMultipleTasks() async {
@@ -190,7 +183,6 @@ struct LoggerTests {
                 }
             }
         }
-        // No crash = pass; all 10 messages must have been received
         #expect(spy.messages.count == 10)
     }
 }

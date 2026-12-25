@@ -13,11 +13,16 @@ public protocol StateReducer<State, Action> {
 
 /// A reactive store that holds immutable state, dispatches actions through a reducer,
 /// and provides observation via `AsyncStream`.
+///
+/// The reducer runs while the store's lock is held, so it must be a pure function that does
+/// not call back into the store.
+@available(iOS 13.0, macOS 10.15, tvOS 13.0, watchOS 6.0, *)
 public final class StateStore<State: Sendable, Action: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var _state: State
     private let reducer: @Sendable (State, Action) -> State
     private var continuations: [UUID: AsyncStream<State>.Continuation] = [:]
+    private var isDisposed = false
 
     /// The current state snapshot.
     public var currentState: State {
@@ -47,37 +52,49 @@ public final class StateStore<State: Sendable, Action: Sendable>: @unchecked Sen
     }
 
     /// Dispatches an action through the reducer, updating the state and notifying observers.
+    /// Does nothing after `dispose()`.
     /// - Parameter action: The action to dispatch.
     public func dispatch(_ action: Action) {
         lock.lock()
+        defer { lock.unlock() }
+        guard !isDisposed else { return }
         _state = reducer(_state, action)
-        let newState = _state
-        let conts = continuations
-        lock.unlock()
-        for (_, cont) in conts {
-            cont.yield(newState)
+        // Yielding under the lock keeps observers in order, so they end on the latest state.
+        for continuation in continuations.values {
+            continuation.yield(_state)
         }
     }
 
-    /// Returns an `AsyncStream` that emits the current state immediately, then every subsequent state change.
-    ///
-    /// The continuation is registered **inside** the lock before the initial state is yielded,
-    /// so any concurrent `dispatch(_:)` between registering and yielding is not lost — it will
-    /// either be captured in the initial yield or arrive immediately after via the continuation.
+    /// Returns an `AsyncStream` that emits the current state immediately, then every subsequent
+    /// state change, in order. On a disposed store it emits the current state and finishes.
     /// - Returns: An `AsyncStream` of state values.
     public func observe() -> AsyncStream<State> {
         let id = UUID()
         return AsyncStream { continuation in
-            self.lock.lock()
-            self.continuations[id] = continuation
-            let snapshot = self._state
-            self.lock.unlock()
-            continuation.yield(snapshot)
             continuation.onTermination = { @Sendable _ in
                 self.lock.lock()
                 self.continuations.removeValue(forKey: id)
                 self.lock.unlock()
             }
+            self.lock.lock()
+            continuation.yield(self._state)
+            let disposed = self.isDisposed
+            if !disposed { self.continuations[id] = continuation }
+            self.lock.unlock()
+            if disposed { continuation.finish() }
+        }
+    }
+
+    /// Finishes all observer streams and ignores further actions. `currentState` stays readable.
+    public func dispose() {
+        lock.lock()
+        isDisposed = true
+        let active = continuations
+        continuations = [:]
+        lock.unlock()
+        // `finish()` runs `onTermination`, which takes the lock, so it is called outside it.
+        for continuation in active.values {
+            continuation.finish()
         }
     }
 

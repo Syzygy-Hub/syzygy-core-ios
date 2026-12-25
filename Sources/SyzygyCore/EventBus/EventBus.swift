@@ -1,86 +1,95 @@
 // MARK: - Event Bus
-// Typed publish/subscribe channels with scoped subscriptions and async dispatch.
+// Typed publish/subscribe channels with ordered, asynchronous, per-subscriber delivery.
 
 import Foundation
 
 /// A typed event bus for decoupled pub/sub communication.
-/// Subscribers only receive events matching their registered type.
+///
+/// Subscribers only receive events matching their registered type. Each subscriber has its
+/// own unbounded queue: it receives events one at a time in publish order, and a slow
+/// subscriber neither delays others nor causes events to be dropped.
+@available(iOS 13.0, macOS 10.15, tvOS 13.0, watchOS 6.0, *)
 public final class EventBus: @unchecked Sendable {
+    private struct Subscriber {
+        let id: UUID
+        let send: @Sendable (any Sendable) -> Void
+        let finish: @Sendable () -> Void
+    }
+
     private let lock = NSLock()
-    private var handlers: [String: [(UUID, Any)]] = [:]
+    private var subscribers: [ObjectIdentifier: [Subscriber]] = [:]
+    private let onHandlerError: (@Sendable (any Error, any Sendable) -> Void)?
 
     /// Creates a new event bus.
-    public init() {}
+    /// - Parameter onHandlerError: Called with the error and the event when a handler throws.
+    public init(onHandlerError: (@Sendable (any Error, any Sendable) -> Void)? = nil) {
+        self.onHandlerError = onHandlerError
+    }
+
+    deinit {
+        for subscriber in subscribers.values.joined() {
+            subscriber.finish()
+        }
+    }
 
     /// Publishes an event to all subscribers registered for its type.
     /// - Parameter event: The event to publish.
     public func publish<E: Sendable>(_ event: E) {
-        let key = String(describing: E.self)
+        // Yielding under the lock gives every subscriber the same order; it runs no handler code.
         lock.lock()
-        let entries = handlers[key] ?? []
-        lock.unlock()
-        for (_, handler) in entries {
-            if let typed = handler as? @Sendable (E) -> Void {
-                Task {
-                    typed(event)
-                }
-            }
+        defer { lock.unlock() }
+        for subscriber in subscribers[ObjectIdentifier(E.self)] ?? [] {
+            subscriber.send(event)
         }
     }
 
     /// Subscribes to events of the specified type.
     /// - Parameters:
     ///   - type: The event type to subscribe to.
-    ///   - handler: A closure invoked when an event of this type is published.
-    /// - Returns: A `SubscriptionToken` that cancels the subscription on `cancel()` or `deinit`.
-    public func subscribe<E: Sendable>(to type: E.Type, handler: @escaping @Sendable (E) -> Void) -> SubscriptionToken {
-        let key = String(describing: E.self)
+    ///   - handler: A closure invoked for each event. A thrown error is passed to
+    ///     `onHandlerError` and delivery continues.
+    /// - Returns: A `SubscriptionToken` that cancels the subscription on `cancel()` or `deinit`,
+    ///   so keep a reference to it for as long as events are wanted.
+    public func subscribe<E: Sendable>(
+        to type: E.Type,
+        handler: @escaping @Sendable (E) async throws -> Void
+    ) -> SubscriptionToken {
+        let key = ObjectIdentifier(type)
         let id = UUID()
-        lock.lock()
-        handlers[key, default: []].append((id, handler))
-        lock.unlock()
-        return SubscriptionToken { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            self.handlers[key]?.removeAll { $0.0 == id }
-            self.lock.unlock()
+        let (stream, continuation) = AsyncStream.makeStream(of: E.self)
+        let token = SubscriptionToken { [weak self] in
+            continuation.finish()
+            self?.remove(id, for: key)
         }
+        let subscriber = Subscriber(
+            id: id,
+            send: { event in
+                if let typed = event as? E { continuation.yield(typed) }
+            },
+            finish: { continuation.finish() }
+        )
+        lock.lock()
+        subscribers[key, default: []].append(subscriber)
+        lock.unlock()
+
+        let cancellation = token.cancellation
+        let errorHandler = onHandlerError
+        Task {
+            for await event in stream {
+                if cancellation.isCancelled { break }
+                do {
+                    try await handler(event)
+                } catch {
+                    errorHandler?(error, event)
+                }
+            }
+        }
+        return token
     }
-}
 
-/// Token returned from a subscription; cancel to unsubscribe.
-/// The subscription is automatically cancelled when the token is deallocated.
-public final class SubscriptionToken: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _isCancelled = false
-    private let onCancel: @Sendable () -> Void
-
-    /// Whether this subscription has been cancelled.
-    public var isCancelled: Bool {
+    private func remove(_ id: UUID, for key: ObjectIdentifier) {
         lock.lock()
         defer { lock.unlock() }
-        return _isCancelled
-    }
-
-    init(onCancel: @escaping @Sendable () -> Void) {
-        self.onCancel = onCancel
-    }
-
-    /// Cancels the subscription.
-    public func cancel() {
-        lock.lock()
-        guard !_isCancelled else {
-            lock.unlock()
-            return
-        }
-        _isCancelled = true
-        lock.unlock()
-        onCancel()
-    }
-
-    deinit {
-        if !_isCancelled {
-            onCancel()
-        }
+        subscribers[key]?.removeAll { $0.id == id }
     }
 }

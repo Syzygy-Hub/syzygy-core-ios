@@ -16,18 +16,30 @@ struct AppLifecycleTests {
         }
     }
 
-    @Test func initialState() {
+    @Test func initialStateIsActiveUnlessGiven() {
+        #expect(AppLifecycleTracker().currentState == .active)
+        #expect(AppLifecycleTracker(initialState: .background).currentState == .background)
+    }
+
+    @Test func settingTheSameStateDoesNotNotify() {
         let tracker = AppLifecycleTracker()
-        #expect(tracker.currentState == .inactive)
+        let spy = SpyObserver()
+        tracker.addObserver(spy)
+        tracker.transition(to: .active)
+        #expect(spy.states.isEmpty)
+        #expect(tracker.lastTransitionAt == nil)
+        tracker.transition(to: .background)
+        tracker.transition(to: .background)
+        #expect(spy.states == [.background])
     }
 
     @Test func transitionNotifiesObserver() {
         let tracker = AppLifecycleTracker()
         let spy = SpyObserver()
         tracker.addObserver(spy)
-        tracker.transition(to: .active)
+        tracker.transition(to: .inactive)
         tracker.transition(to: .background)
-        #expect(spy.states == [.active, .background])
+        #expect(spy.states == [.inactive, .background])
         #expect(tracker.currentState == .background)
     }
 
@@ -35,10 +47,10 @@ struct AppLifecycleTests {
         let tracker = AppLifecycleTracker()
         let spy = SpyObserver()
         tracker.addObserver(spy)
-        tracker.transition(to: .active)
+        tracker.transition(to: .inactive)
         tracker.removeObserver(spy)
         tracker.transition(to: .terminated)
-        #expect(spy.states == [.active])
+        #expect(spy.states == [.inactive])
     }
 
     @Test func weakObserverCleanup() {
@@ -46,8 +58,8 @@ struct AppLifecycleTests {
         do {
             let spy = SpyObserver()
             tracker.addObserver(spy)
-            tracker.transition(to: .active)
-            #expect(spy.states == [.active])
+            tracker.transition(to: .inactive)
+            #expect(spy.states == [.inactive])
         }
         // spy is deallocated; transition should not crash
         tracker.transition(to: .background)
@@ -63,19 +75,26 @@ struct AppLifecycleTests {
 
     @Test func lastTransitionAtIsSetAfterTransition() {
         let tracker = AppLifecycleTracker()
-        tracker.transition(to: .active)
+        tracker.transition(to: .background)
         #expect(tracker.lastTransitionAt != nil)
     }
 
     // MARK: - ITEM 4: fromNotificationCenter factory
 
-#if canImport(UIKit)
-    @Test func fromNotificationCenterWiresLifecycleNotifications() {
+#if canImport(UIKit) && !os(watchOS)
+    @MainActor @Test func fromNotificationCenterSeedsAndWiresNotifications() {
         let center = NotificationCenter()
         let tracker = AppLifecycleTracker.fromNotificationCenter(center)
-        #expect(tracker.currentState == .inactive)
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(tracker.currentState == .background)
         center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         #expect(tracker.currentState == .active)
+    }
+
+    @MainActor @Test func mapsTheApplicationState() {
+        #expect(AppLifecycleTracker.lifecycleState(for: .active) == .active)
+        #expect(AppLifecycleTracker.lifecycleState(for: .inactive) == .inactive)
+        #expect(AppLifecycleTracker.lifecycleState(for: .background) == .background)
     }
 #endif
 }

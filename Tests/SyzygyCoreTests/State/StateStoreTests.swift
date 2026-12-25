@@ -111,4 +111,44 @@ struct StateStoreTests {
         store.dispatch("inc")
         #expect(store.currentState == 2)
     }
+
+    @Test func observersEndOnTheLatestState() async {
+        for _ in 0..<100 {
+            let store = StateStore<Int, Int>(initial: 0) { state, action in state + action }
+            let stream = store.observe()
+            let seen = Box<[Int]>([])
+            let task = Task {
+                for await value in stream { seen.mutate { $0.append(value) } }
+            }
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<50 { group.addTask { store.dispatch(1) } }
+            }
+            store.dispose()
+            await task.value
+            #expect(seen.value == Array(0...50))
+        }
+    }
+
+    @Test func selectDoesNotEmitAnUnchangedValueOnFirstDispatch() async {
+        let store = StateStore<Int, Int>(initial: 0) { _, action in action }
+        let stream = store.select { $0 / 10 }
+        store.dispatch(1)
+        store.dispatch(10)
+        store.dispose()
+        var values: [Int] = []
+        for await value in stream { values.append(value) }
+        #expect(values == [0, 1])
+    }
+
+    @Test func disposeFinishesStreamsAndIgnoresActions() async {
+        let store = StateStore<Int, Int>(initial: 0) { state, action in state + action }
+        let before = store.observe()
+        store.dispose()
+        store.dispatch(1)
+        var values: [Int] = []
+        for await value in before { values.append(value) }
+        for await value in store.observe() { values.append(value) }
+        #expect(values == [0, 0])
+        #expect(store.currentState == 0)
+    }
 }

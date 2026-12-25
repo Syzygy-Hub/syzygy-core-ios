@@ -64,34 +64,6 @@ struct ValidatorTests {
         }
     }
 
-    // MARK: - ITEM 9: EmailValidator strict mode
-
-    @Test func strictModeAcceptsValidEmail() {
-        let validator = EmailValidator(strict: true)
-        #expect(validator.validate("user@example.com") == .valid)
-    }
-
-    @Test func strictModeRejectsLongLocalPart() {
-        let validator = EmailValidator(strict: true)
-        let longLocal = String(repeating: "a", count: 65)
-        #expect(validator.validate("\(longLocal)@example.com") != .valid)
-    }
-
-    @Test func strictModeRejectsTotalOver255() {
-        let validator = EmailValidator(strict: true)
-        // local(64) + "@" + domain needs to exceed 255 total
-        let local = String(repeating: "a", count: 64)
-        let domain = String(repeating: "b", count: 190) + ".com"
-        let email = "\(local)@\(domain)"
-        #expect(email.count > 255)
-        #expect(validator.validate(email) != .valid)
-    }
-
-    @Test func strictModeRejectsConsecutiveDots() {
-        let validator = EmailValidator(strict: true)
-        #expect(validator.validate("user..name@example.com") != .valid)
-    }
-
     @Test func pipelineCollectAllBothFail() {
         // MinLength(10) + MaxLength(100): "hello" (5 chars) fails min, passes max — wait, MaxLength(100)
         // passes for "hello". So use MinLength(10) + MaxLength(3) to get 2 failures:
@@ -105,5 +77,65 @@ struct ValidatorTests {
         } else {
             Issue.record("Expected 2 invalid messages")
         }
+    }
+
+    @Test(arguments: ["user@example.com", "a.b+c@sub.example.co", "a@b.c", "a..b@example.com"])
+    func emailAccepts(value: String) {
+        #expect(EmailValidator().validate(value) == .valid)
+    }
+
+    @Test(arguments: [
+        "a b@example.com", "a@@example.com", "a@example", "a@example.com ", "a@example.com\n", "a@.com", "a@b."
+    ])
+    func emailRejects(value: String) {
+        #expect(EmailValidator().validate(value) != .valid)
+    }
+
+    @Test func emailLengthLimitIs254() {
+        let local = String(repeating: "a", count: 249)
+        #expect(EmailValidator().validate("\(local)@b.co") == .valid)
+        #expect(EmailValidator().validate("a\(local)@b.co") != .valid)
+    }
+
+    @Test(arguments: [".a@example.com", "a.@example.com", "a..b@example.com", "a@example..com"])
+    func onlyStrictModeRejectsMisplacedDots(value: String) {
+        #expect(EmailValidator().validate(value) == .valid)
+        #expect(EmailValidator(strict: true, message: "bad").validate(value) == .invalid(messages: ["bad"]))
+    }
+
+    @Test func strictModeLimitsTheLocalPartTo64() {
+        let strict = EmailValidator(strict: true)
+        let local = String(repeating: "a", count: 64)
+        #expect(strict.validate("\(local)@example.com") == .valid)
+        #expect(strict.validate("a\(local)@example.com") != .valid)
+        #expect(EmailValidator().validate("a\(local)@example.com") == .valid)
+    }
+
+    @Test func strictModeKeepsTheDefaultRules() {
+        let strict = EmailValidator(strict: true)
+        #expect(strict.validate("user@example.com") == .valid)
+        #expect(strict.validate("a b@example.com") != .valid)
+        #expect(strict.validate("a@\(String(repeating: "b", count: 250)).com") != .valid)
+    }
+
+    @Test func regexMustMatchTheWholeValue() {
+        let digits = RegexValidator(pattern: "[0-9]+")
+        #expect(digits.validate("123") == .valid)
+        #expect(digits.validate("a123") != .valid)
+        #expect(digits.validate("123a") != .valid)
+        #expect(digits.validate("123\n") != .valid)
+        #expect(RegexValidator(pattern: "a|ab").validate("ab") == .valid)
+    }
+
+    @Test(arguments: ["(", "[", "a)(?:b"])
+    func invalidPatternIsAnInvalidResult(pattern: String) {
+        let validator = RegexValidator(pattern: pattern, message: "bad")
+        #expect(validator.validate("ab") == .invalid(messages: ["bad"]))
+    }
+
+    @Test func lengthsCountCodePoints() {
+        let flag = "\u{1F1EE}\u{1F1F3}" // one grapheme, two code points
+        #expect(MinLengthValidator(2).validate(flag) == .valid)
+        #expect(MaxLengthValidator(1).validate(flag) != .valid)
     }
 }

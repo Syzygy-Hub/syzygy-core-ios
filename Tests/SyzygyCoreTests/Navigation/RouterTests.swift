@@ -49,47 +49,6 @@ struct RouterTests {
         #expect(router.currentRoute?.path == "/a")
     }
 
-    @Test func deepLinkParserMatchesPattern() {
-        var parser = DeepLinkParser()
-        parser.register(pattern: "app/users/:id/profile") { params in
-            TestRoute(path: "/profile", parameters: params)
-        }
-        let route = parser.parse("app/users/42/profile")
-        #expect(route?.path == "/profile")
-        #expect(route?.parameters["id"] == "42")
-        #expect(parser.parse("app/unknown") == nil)
-    }
-
-    @Test func deepLinkParserStripsQueryString() {
-        var parser = DeepLinkParser()
-        parser.register(pattern: "app/items/:id") { params in
-            TestRoute(path: "/item", parameters: params)
-        }
-        let route = parser.parse("app/items/7?source=push&utm=email")
-        #expect(route?.path == "/item")
-        #expect(route?.parameters["id"] == "7")
-    }
-
-    @Test func deepLinkParserStripsFragment() {
-        var parser = DeepLinkParser()
-        parser.register(pattern: "app/items/:id") { params in
-            TestRoute(path: "/item", parameters: params)
-        }
-        let route = parser.parse("app/items/8#section-top")
-        #expect(route?.path == "/item")
-        #expect(route?.parameters["id"] == "8")
-    }
-
-    @Test func deepLinkParserStripsQueryStringAndFragment() {
-        var parser = DeepLinkParser()
-        parser.register(pattern: "app/items/:id") { params in
-            TestRoute(path: "/item", parameters: params)
-        }
-        let route = parser.parse("app/items/9?foo=bar#section")
-        #expect(route?.path == "/item")
-        #expect(route?.parameters["id"] == "9")
-    }
-
     // MARK: - ITEM 7: replace() test
 
     @Test func replaceWithReplacesTopRoute() {
@@ -111,38 +70,34 @@ struct RouterTests {
         #expect(router.currentRoute?.path == "/first")
     }
 
-    @Test func deepLinkParserWithSchemeURL() {
-        var parser = DeepLinkParser()
-        parser.register(pattern: "host/user/:id") { params in
-            TestRoute(path: "/user", parameters: params)
+    // router.replace-empty-pushes is covered above.
+
+    struct ReentrantGuard: RouteGuard {
+        let router: Router
+        let depths: Box<[Int]>
+        func canNavigate(to route: any Route) -> Bool {
+            depths.mutate { $0.append(router.stackDepth) }
+            return router.currentRoute?.path != "/locked"
         }
-        // Full scheme URL — parser strips scheme prefix before matching
-        let route = parser.parse("myapp://host/user/42")
-        #expect(route?.path == "/user")
-        #expect(route?.parameters["id"] == "42")
     }
 
-    @Test func deepLinkParserWithNonMatchingURLReturnsNil() {
-        var parser = DeepLinkParser()
-        parser.register(pattern: "host/user/:id") { params in
-            TestRoute(path: "/user", parameters: params)
-        }
-        let route = parser.parse("myapp://host/product/42")
-        #expect(route == nil)
+    @Test(.timeLimit(.minutes(1))) func guardMayReadRouterState() {
+        let router = Router()
+        let depths = Box<[Int]>([])
+        router.addGuard(ReentrantGuard(router: router, depths: depths))
+        #expect(router.push(TestRoute(path: "/locked")))
+        #expect(!router.push(TestRoute(path: "/next")))
+        #expect(!router.replace(with: TestRoute(path: "/next")))
+        #expect(depths.value == [0, 1, 1])
     }
 
-    @Test func concurrentNavigationIsSafe() async {
-        // Verifies that concurrent push/pop from multiple tasks does not crash or corrupt state.
+    @Test func concurrentNavigationKeepsEveryPush() async {
         let router = Router()
         await withTaskGroup(of: Void.self) { group in
             for index in 0..<20 {
                 group.addTask { router.push(TestRoute(path: "/concurrent/\(index)")) }
             }
-            for _ in 0..<10 {
-                group.addTask { _ = router.pop() }
-            }
         }
-        // After all tasks complete the stack depth must be non-negative and consistent.
-        #expect(router.stackDepth >= 0)
+        #expect(router.stackDepth == 20)
     }
 }

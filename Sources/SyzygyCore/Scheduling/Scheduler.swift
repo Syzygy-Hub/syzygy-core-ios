@@ -23,6 +23,7 @@ public protocol SchedulerProtocol: Sendable {
 }
 
 /// Default scheduler using Swift concurrency `Task.sleep`.
+@available(iOS 13.0, macOS 10.15, tvOS 13.0, watchOS 6.0, *)
 public final class DefaultScheduler: SchedulerProtocol, Sendable {
     /// Creates a default scheduler.
     public init() {}
@@ -42,6 +43,7 @@ public final class DefaultScheduler: SchedulerProtocol, Sendable {
 }
 
 /// A cancellable wrapper around a Swift `Task`.
+@available(iOS 13.0, macOS 10.15, tvOS 13.0, watchOS 6.0, *)
 public final class TaskHandle: CancellableTask, @unchecked Sendable {
     private let lock = NSLock()
     private var task: Task<Void, any Error>?
@@ -79,6 +81,7 @@ public final class Debouncer: @unchecked Sendable {
     private let scheduler: any SchedulerProtocol
     private let lock = NSLock()
     private var pending: CancellableTask?
+    private var generation: UInt64 = 0
 
     /// Creates a debouncer.
     /// - Parameters:
@@ -92,15 +95,45 @@ public final class Debouncer: @unchecked Sendable {
     /// Schedules the action, cancelling any previously pending action.
     /// - Parameter action: The action to debounce.
     public func call(_ action: @escaping @Sendable () -> Void) {
+        let (current, previous) = advance()
+        previous?.cancel()
+        // The scheduler is called without the lock, so it may run the action immediately.
+        let task = scheduler.schedule(after: delay) { [self] in
+            guard isCurrent(current) else { return }
+            action()
+        }
         lock.lock()
-        pending?.cancel()
-        let task = scheduler.schedule(after: delay, action: action)
-        pending = task
+        let isLatest = generation == current
+        if isLatest { pending = task }
         lock.unlock()
+        if !isLatest { task.cancel() }
+    }
+
+    /// Cancels the pending action, if any.
+    public func cancel() {
+        advance().previous?.cancel()
+    }
+
+    private func advance() -> (current: UInt64, previous: CancellableTask?) {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        let previous = pending
+        pending = nil
+        return (generation, previous)
+    }
+
+    private func isCurrent(_ value: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation == value
     }
 }
 
 /// Throttles rapid calls, allowing execution at most once per interval.
+///
+/// The first call runs immediately on the caller's thread. Calls within the interval are
+/// dropped: they are never queued or run later.
 public final class Throttler: @unchecked Sendable {
     private let interval: Duration
     private let clock: @Sendable () -> ContinuousClock.Instant

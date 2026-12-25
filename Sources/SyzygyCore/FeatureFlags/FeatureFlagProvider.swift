@@ -24,10 +24,17 @@ public struct FeatureFlag<Value: Sendable>: Sendable {
     }
 }
 
+/// Errors thrown when reading a feature flag.
+public enum FeatureFlagError: Error, Sendable, Equatable {
+    /// The stored value cannot be read as the flag's type.
+    case typeMismatch(key: String, expected: String, actual: String)
+}
+
 /// A provider that resolves feature flag values.
 public protocol FeatureFlagProvider: Sendable {
     /// Returns the current value for the given flag.
-    func value<V: Sendable>(for flag: FeatureFlag<V>) -> V
+    /// - Throws: `FeatureFlagError.typeMismatch` if the stored value has another type.
+    func value<V: Sendable>(for flag: FeatureFlag<V>) throws -> V
 }
 
 /// In-memory feature flag provider with base values and overrides.
@@ -42,41 +49,20 @@ public final class InMemoryFeatureFlagProvider: FeatureFlagProvider, @unchecked 
 
     /// Returns the resolved value for a flag: override > base value > default.
     ///
-    /// If a stored value cannot be cast to `V`, a diagnostic message is printed and
-    /// resolution falls through to the next tier. This prevents silent wrong-type
-    /// values from being returned while avoiding a crash in production.
-    public func value<V: Sendable>(for flag: FeatureFlag<V>) -> V {
+    /// - Throws: `FeatureFlagError.typeMismatch` if the stored value is not a `V`.
+    public func value<V: Sendable>(for flag: FeatureFlag<V>) throws -> V {
         lock.lock()
-        defer { lock.unlock() }
-        if let rawOverride = overrides[flag.key] {
-            guard let override = rawOverride as? V else {
-                print("[SyzygyCore] FeatureFlagProvider: type mismatch for override" +
-                    " of flag '\(flag.key)' — stored \(type(of: rawOverride))," +
-                    " expected \(V.self). Falling through.")
-                // fall through to base value
-                if let rawBase = values[flag.key] {
-                    guard let base = rawBase as? V else {
-                        print("[SyzygyCore] FeatureFlagProvider: type mismatch for base" +
-                            " value of flag '\(flag.key)' — stored \(type(of: rawBase))," +
-                            " expected \(V.self). Using default.")
-                        return flag.defaultValue
-                    }
-                    return base
-                }
-                return flag.defaultValue
-            }
-            return override
+        let stored = overrides[flag.key] ?? values[flag.key]
+        lock.unlock()
+        guard let stored else { return flag.defaultValue }
+        guard let value = stored as? V else {
+            throw FeatureFlagError.typeMismatch(
+                key: flag.key,
+                expected: String(describing: V.self),
+                actual: String(describing: type(of: stored))
+            )
         }
-        if let rawBase = values[flag.key] {
-            guard let base = rawBase as? V else {
-                print("[SyzygyCore] FeatureFlagProvider: type mismatch for base" +
-                    " value of flag '\(flag.key)' — stored \(type(of: rawBase))," +
-                    " expected \(V.self). Using default.")
-                return flag.defaultValue
-            }
-            return base
-        }
-        return flag.defaultValue
+        return value
     }
 
     /// Sets the base value for a flag.
