@@ -1,5 +1,5 @@
 // MARK: - Navigation
-// Route definitions, deep link URL parsing, navigation stack model, and route guards.
+// Route definitions, navigation stack model, and route guards.
 
 import Foundation
 
@@ -19,8 +19,9 @@ public protocol RouteGuard: Sendable {
 
 /// Manages a navigation stack and applies route guards before navigation.
 ///
-/// All mutations to `stack` and `guards` are protected by `lock`, providing
-/// full thread safety. `@unchecked Sendable` is justified by that lock coverage.
+/// `stack` and `guards` are protected by `lock`, which justifies `@unchecked Sendable`.
+/// Guards run without the lock, so they may read or change the router. The stack can
+/// therefore change between the guard check and the push or replace.
 public final class Router: @unchecked Sendable {
     private let lock = NSLock()
     private var stack: [any Route] = []
@@ -53,8 +54,8 @@ public final class Router: @unchecked Sendable {
     /// - Returns: `true` if the route was pushed, `false` if a guard blocked it.
     @discardableResult
     public func push(_ route: any Route) -> Bool {
+        guard canPass(route) else { return false }
         lock.lock(); defer { lock.unlock() }
-        guard canPassLocked(route) else { return false }
         stack.append(route)
         return true
     }
@@ -75,73 +76,22 @@ public final class Router: @unchecked Sendable {
     }
 
     /// Replaces the top route with a new one if all guards allow it.
+    /// On an empty stack the route is pushed.
     /// - Parameter route: The replacement route.
     /// - Returns: `true` if the replacement succeeded, `false` if a guard blocked it.
     @discardableResult
     public func replace(with route: any Route) -> Bool {
+        guard canPass(route) else { return false }
         lock.lock(); defer { lock.unlock() }
-        guard canPassLocked(route) else { return false }
         if !stack.isEmpty { stack.removeLast() }
         stack.append(route)
         return true
     }
 
-    /// Must be called with `lock` held.
-    private func canPassLocked(_ route: any Route) -> Bool {
-        guards.allSatisfy { $0.canNavigate(to: route) }
-    }
-}
-
-/// Parses deep link URLs into routes using registered patterns.
-public struct DeepLinkParser: Sendable {
-    private var patterns: [(segments: [String], factory: @Sendable ([String: String]) -> any Route)] = []
-
-    /// Creates a new deep link parser.
-    public init() {}
-
-    /// Registers a URL pattern with parameter placeholders (`:paramName`).
-    /// - Parameters:
-    ///   - pattern: A path pattern like `/users/:id/profile`.
-    ///   - routeFactory: A closure that builds a `Route` from extracted parameters.
-    public mutating func register(pattern: String, routeFactory: @escaping @Sendable ([String: String]) -> any Route) {
-        let segments = pattern.split(separator: "/").map(String.init)
-        patterns.append((segments: segments, factory: routeFactory))
-    }
-
-    /// Parses a URL string against registered patterns.
-    ///
-    /// Query strings (`?...`) and fragments (`#...`) are stripped from the path
-    /// before pattern matching, so `app/users/42?foo=bar#section` matches the
-    /// same patterns as `app/users/42`.
-    ///
-    /// - Parameter url: The URL string to parse.
-    /// - Returns: A matching `Route` with extracted parameters, or `nil` if no pattern matches.
-    public func parse(_ url: String) -> (any Route)? {
-        // Strip scheme (e.g. "myapp://"), fragment, then query string.
-        var path = url
-        if let schemeRange = path.range(of: "://") { path = String(path[schemeRange.upperBound...]) }
-        if let hashIdx = path.firstIndex(of: "#") { path = String(path[path.startIndex..<hashIdx]) }
-        if let queryIdx = path.firstIndex(of: "?") { path = String(path[path.startIndex..<queryIdx]) }
-        let urlSegments = path.split(separator: "/").map(String.init)
-        for entry in patterns {
-            if let params = match(urlSegments: urlSegments, patternSegments: entry.segments) {
-                return entry.factory(params)
-            }
-        }
-        return nil
-    }
-
-    private func match(urlSegments: [String], patternSegments: [String]) -> [String: String]? {
-        guard urlSegments.count == patternSegments.count else { return nil }
-        var params: [String: String] = [:]
-        for (url, pattern) in zip(urlSegments, patternSegments) {
-            if pattern.hasPrefix(":") {
-                let key = String(pattern.dropFirst())
-                params[key] = url
-            } else if url != pattern {
-                return nil
-            }
-        }
-        return params
+    private func canPass(_ route: any Route) -> Bool {
+        lock.lock()
+        let current = guards
+        lock.unlock()
+        return current.allSatisfy { $0.canNavigate(to: route) }
     }
 }

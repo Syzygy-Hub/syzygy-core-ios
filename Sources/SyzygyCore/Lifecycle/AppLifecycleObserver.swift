@@ -4,7 +4,7 @@
 import Foundation
 import SyzygyFoundation
 
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
 import UIKit
 #endif
 
@@ -25,12 +25,17 @@ public protocol AppLifecycleObserver: AnyObject {
 /// Tracks the app's current lifecycle state and notifies registered observers.
 public final class AppLifecycleTracker: @unchecked Sendable {
     private let lock = NSLock()
-    private var _state: AppLifecycleState = .inactive
+    private var _state: AppLifecycleState
+    private var _lastTransitionAt: SyzygyTimestamp?
     private var observers: [ObjectIdentifier: WeakObserver] = [:]
     private var _notificationTokens: [Any] = []
 
     /// The timestamp of the last lifecycle transition, or `nil` if no transition has occurred.
-    public private(set) var lastTransitionAt: SyzygyTimestamp?
+    public var lastTransitionAt: SyzygyTimestamp? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastTransitionAt
+    }
 
     private struct WeakObserver {
         weak var value: (any AppLifecycleObserver)?
@@ -44,18 +49,28 @@ public final class AppLifecycleTracker: @unchecked Sendable {
     }
 
     /// Creates a lifecycle tracker.
-    public init() {}
+    /// - Parameter initialState: The app's state now, if known (default: `.active`).
+    public init(initialState: AppLifecycleState = .active) {
+        self._state = initialState
+    }
 
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
     /// Creates an `AppLifecycleTracker` wired to `UIApplication` notifications.
+    /// The initial state is read from `UIApplication`, so this runs on the main actor and is
+    /// not available in app extensions.
     ///
     /// Observation tokens are kept alive on the returned tracker for its lifetime.
     /// - Parameter notificationCenter: The notification center to observe (default: `.default`).
     /// - Returns: A configured `AppLifecycleTracker`.
+    @available(iOSApplicationExtension, unavailable)
+    @available(tvOSApplicationExtension, unavailable)
+    @MainActor
     public static func fromNotificationCenter(
         _ notificationCenter: NotificationCenter = .default
     ) -> AppLifecycleTracker {
-        let tracker = AppLifecycleTracker()
+        let tracker = AppLifecycleTracker(
+            initialState: lifecycleState(for: UIApplication.shared.applicationState)
+        )
         let pairs: [(Notification.Name, AppLifecycleState)] = [
             (UIApplication.didBecomeActiveNotification, .active),
             (UIApplication.willResignActiveNotification, .inactive),
@@ -72,6 +87,14 @@ public final class AppLifecycleTracker: @unchecked Sendable {
         tracker._notificationTokens = tokens
         tracker.lock.unlock()
         return tracker
+    }
+
+    static func lifecycleState(for state: UIApplication.State) -> AppLifecycleState {
+        switch state {
+        case .inactive: return .inactive
+        case .background: return .background
+        default: return .active
+        }
     }
 #endif
 
@@ -94,11 +117,16 @@ public final class AppLifecycleTracker: @unchecked Sendable {
     }
 
     /// Transitions to a new state and notifies all observers.
+    /// Does nothing if the tracker is already in that state.
     /// - Parameter state: The new lifecycle state.
     public func transition(to state: AppLifecycleState) {
         lock.lock()
+        guard state != _state else {
+            lock.unlock()
+            return
+        }
         _state = state
-        lastTransitionAt = SyzygyTimestamp.now()
+        _lastTransitionAt = SyzygyTimestamp.now()
         // Clean up nil references and collect live observers
         var liveObservers: [any AppLifecycleObserver] = []
         observers = observers.filter { _, weak in weak.value != nil }

@@ -4,24 +4,6 @@
 import Foundation
 import SyzygyFoundation
 
-// TODO(Foundation-future): verbose level not yet available in Foundation — add when Foundation ships it
-// TODO(Foundation-future): verbose level not yet available in Foundation — add when Foundation ships it
-/// Core-internal severity level that extends Foundation with `.verbose` for
-/// fine-grained diagnostic output.  Not exported publicly; consumers use
-/// Foundation's `LogLevel` (re-exported via the typealias below).
-internal enum CoreLogLevel: Int, Sendable, Comparable, CaseIterable {
-    case verbose = 0
-    case debug
-    case info
-    case warning
-    case error
-    case critical
-
-    internal static func < (lhs: CoreLogLevel, rhs: CoreLogLevel) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
-}
-
 /// Re-exports Foundation's `LogLevel` so Core consumers and Foundation
 /// consumers share the same type and raw values, eliminating the HI-08
 /// ambiguity caused by Core's previously exported 6-case enum.
@@ -62,11 +44,21 @@ public struct ConsoleLogDestination: LogDestination, Sendable {
         timestamp: SyzygyFoundation.SyzygyTimestamp?,
         error: (any Error)?
     ) {
+        print(Self.format(message: message, level: level, metadata: metadata, timestamp: timestamp, error: error))
+    }
+
+    static func format(
+        message: String,
+        level: LogLevel,
+        metadata: [String: String],
+        timestamp: SyzygyFoundation.SyzygyTimestamp?,
+        error: (any Error)?
+    ) -> String {
         let tsString = timestamp.map { " ts=\($0.millisecondsSinceEpoch)" } ?? ""
         let metaString = metadata.isEmpty ? "" : " \(metadata)"
         var line = "[\(level)]\(tsString) \(message)\(metaString)"
         if let err = error { line += " error=\(err)" }
-        print(line)
+        return line
     }
 }
 
@@ -98,7 +90,7 @@ public final class Logger: @unchecked Sendable {
     ///   - level: The severity level of the message.
     ///   - message: The log message.
     ///   - metadata: Optional key-value metadata to attach.
-    ///   - timestamp: Optional timestamp for the log entry.
+    ///   - timestamp: The time of the entry (default: now).
     ///   - error: Optional underlying error to attach.
     public func log(
         _ level: LogLevel,
@@ -107,6 +99,7 @@ public final class Logger: @unchecked Sendable {
         timestamp: SyzygyFoundation.SyzygyTimestamp? = nil,
         error: (any Error)? = nil
     ) {
+        let entryTime = timestamp ?? .now()
         lock.lock()
         let dests = destinations
         lock.unlock()
@@ -115,7 +108,7 @@ public final class Logger: @unchecked Sendable {
                 message: message,
                 level: level,
                 metadata: metadata,
-                timestamp: timestamp,
+                timestamp: entryTime,
                 error: error
             )
         }

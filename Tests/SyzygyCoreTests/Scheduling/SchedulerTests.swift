@@ -2,81 +2,94 @@ import Testing
 import Foundation
 @testable import SyzygyCore
 
+private final class ManualScheduler: SchedulerProtocol, Sendable {
+    final class Handle: CancellableTask, Sendable {
+        let cancelled = Box(false)
+        var isCancelled: Bool { cancelled.value }
+        func cancel() { cancelled.mutate { $0 = true } }
+    }
+
+    let scheduled = Box<[(handle: Handle, action: @Sendable () -> Void)]>([])
+
+    func schedule(after delay: Duration, action: @escaping @Sendable () -> Void) -> CancellableTask {
+        let handle = Handle()
+        scheduled.mutate { $0.append((handle, action)) }
+        return handle
+    }
+
+    /// Runs every scheduled action, even cancelled ones, like a scheduler that lost the race.
+    func fireAll() {
+        for entry in scheduled.value { entry.action() }
+    }
+}
+
 @Suite("Scheduling Tests")
 struct SchedulerTests {
 
-    @Test func defaultSchedulerExecutesAfterDelay() async throws {
-        let scheduler = DefaultScheduler()
+    @Test func defaultSchedulerExecutesAfterDelay() async {
         let executed = Box(false)
-        scheduler.schedule(after: .milliseconds(50)) { executed.mutate { $0 = true } }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(executed.value)
+        DefaultScheduler().schedule(after: .milliseconds(10)) { executed.mutate { $0 = true } }
+        #expect(await eventually { executed.value })
     }
 
     @Test func cancelPreventsExecution() async throws {
-        let scheduler = DefaultScheduler()
         let executed = Box(false)
-        let task = scheduler.schedule(after: .milliseconds(100)) { executed.mutate { $0 = true } }
+        let task = DefaultScheduler().schedule(after: .milliseconds(100)) { executed.mutate { $0 = true } }
         task.cancel()
         #expect(task.isCancelled)
         try await Task.sleep(for: .milliseconds(250))
         #expect(!executed.value)
     }
 
-    @Test func debouncerOnlyExecutesLastCall() async throws {
-        let debouncer = Debouncer(delay: .milliseconds(50))
+    @Test func debouncerOnlyExecutesLastCall() {
+        let scheduler = ManualScheduler()
+        let debouncer = Debouncer(delay: .seconds(1), scheduler: scheduler)
         let values = Box<[Int]>([])
-        debouncer.call { values.mutate { $0.append(1) } }
-        debouncer.call { values.mutate { $0.append(2) } }
-        debouncer.call { values.mutate { $0.append(3) } }
-        try await Task.sleep(for: .milliseconds(200))
+        for value in 1...3 { debouncer.call { values.mutate { $0.append(value) } } }
+        scheduler.fireAll()
         #expect(values.value == [3])
     }
 
-    @Test func throttlerLimitsRateWithFakeClock() {
-        // Uses injected fake clock so the test is deterministic and instant.
-        let fakeNow = Box(ContinuousClock.now)
-        let throttler = Throttler(interval: .seconds(10), clock: { fakeNow.value })
-        let count = Box(0)
-        throttler.call { count.mutate { $0 += 1 } }  // allowed — first call
-        throttler.call { count.mutate { $0 += 1 } }  // suppressed — within interval
-        throttler.call { count.mutate { $0 += 1 } }  // suppressed — within interval
-        #expect(count.value == 1)
-    }
-
-    @Test func debouncerCancelPreventsAction() async throws {
-        let debouncer = Debouncer(delay: .milliseconds(50))
+    @Test func debouncerCancelPreventsAction() {
+        let scheduler = ManualScheduler()
+        let debouncer = Debouncer(delay: .seconds(1), scheduler: scheduler)
         let executed = Box(false)
-        // Schedule an action, then replace it with a no-op — the second call
-        // cancels the first pending task (that is how Debouncer cancels: each
-        // new call cancels the previous one).
         debouncer.call { executed.mutate { $0 = true } }
-        debouncer.call { /* no-op replacement */ }
-        try await Task.sleep(for: .milliseconds(200))
+        debouncer.cancel()
+        debouncer.cancel()
+        scheduler.fireAll()
         #expect(!executed.value)
+        #expect(scheduler.scheduled.value.allSatisfy { $0.handle.isCancelled })
     }
 
-    @Test func throttlerDoesNotReExecuteDuringCooldown() {
-        let fakeNow = Box(ContinuousClock.now)
-        let throttler = Throttler(interval: .seconds(10), clock: { fakeNow.value })
-        let count = Box(0)
-        throttler.call { count.mutate { $0 += 1 } }  // allowed — first call
-        throttler.call { count.mutate { $0 += 1 } }  // suppressed — within cooldown
-        throttler.call { count.mutate { $0 += 1 } }  // suppressed — still within cooldown
-        // Count must remain 1; the action is not re-executed during the cooldown period.
-        #expect(count.value == 1)
+    @Test func debouncerRunsAfterTheQuietPeriod() async {
+        let debouncer = Debouncer(delay: .milliseconds(10))
+        let executed = Box(false)
+        debouncer.call { executed.mutate { $0 = true } }
+        #expect(await eventually { executed.value })
     }
 
-    @Test func throttlerAllowsCallAfterCooldown() {
+    @Test func throttlerDropsCallsWithinInterval() {
         let fakeNow = Box(ContinuousClock.now)
         let throttler = Throttler(interval: .seconds(10), clock: { fakeNow.value })
+        let values = Box<[Int]>([])
+        throttler.call { values.mutate { $0.append(1) } }
+        #expect(values.value == [1])
+        throttler.call { values.mutate { $0.append(2) } }
+        fakeNow.mutate { $0 = $0.advanced(by: .seconds(9)) }
+        throttler.call { values.mutate { $0.append(3) } }
+        fakeNow.mutate { $0 = $0.advanced(by: .seconds(1)) }
+        throttler.call { values.mutate { $0.append(4) } }
+        #expect(values.value == [1, 4])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func throttlerActionRunsOutsideTheLock() {
+        let throttler = Throttler(interval: .seconds(10))
         let count = Box(0)
-        throttler.call { count.mutate { $0 += 1 } }  // allowed — first call
-        throttler.call { count.mutate { $0 += 1 } }  // suppressed — within interval
+        throttler.call {
+            throttler.call { count.mutate { $0 += 100 } }
+            count.mutate { $0 += 1 }
+        }
         #expect(count.value == 1)
-        // Advance fake clock past the interval.
-        fakeNow.mutate { $0 = $0.advanced(by: .seconds(11)) }
-        throttler.call { count.mutate { $0 += 1 } }  // allowed — past cooldown
-        #expect(count.value == 2)
     }
 }

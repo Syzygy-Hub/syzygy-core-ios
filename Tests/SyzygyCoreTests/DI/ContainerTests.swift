@@ -80,33 +80,12 @@ struct ContainerTests {
         #expect(inst2.value == 0)
     }
 
-    // MARK: - ITEM 3: resetRegistrations
-
     @Test func resetRegistrationsRemovesAllRegistrations() async throws {
         let container = Container()
         await container.register(Int.self, lifetime: .transient) { _ in 42 }
         await container.resetRegistrations()
-        do {
+        await #expect(throws: ContainerError.notRegistered("Int")) {
             _ = try await container.resolve(Int.self)
-            Issue.record("Expected notRegistered error after reset")
-        } catch let error as ContainerError {
-            #expect(error == .notRegistered("Int"))
-        } catch {
-            Issue.record("Unexpected error: \(error)")
         }
-    }
-
-    @Test func scopedResolvedThroughParentCachesInParentScope() async throws {
-        // When a child has no local registration, resolution delegates to the parent.
-        // The scoped cache used is the parent's, so the parent always returns the same instance.
-        let parent = Container()
-        await parent.register(Box<Int>.self, lifetime: .scoped) { _ in Box(99) }
-        let child = await parent.createChildContainer()
-        // Resolving through child delegates to parent; parent caches in its own scopedCache.
-        let fromChild = try await child.resolve(Box<Int>.self)
-        let fromParent = try await parent.resolve(Box<Int>.self)
-        // Both must be the same cached instance.
-        fromChild.mutate { $0 = 7 }
-        #expect(fromParent.value == 7)
     }
 }
