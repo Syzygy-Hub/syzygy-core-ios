@@ -1,4 +1,4 @@
-[![iOS](https://img.shields.io/badge/iOS-Swift-7F77DD?style=flat)](https://developer.apple.com/ios/) [![Swift](https://img.shields.io/badge/Swift-6.0-1D9E75?logo=swift&logoColor=white&style=flat)](https://swift.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-core-ios/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.0-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
+[![iOS](https://img.shields.io/badge/iOS-Swift-7F77DD?style=flat)](https://developer.apple.com/ios/) [![Swift](https://img.shields.io/badge/Swift-6.0-1D9E75?logo=swift&logoColor=white&style=flat)](https://swift.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-core-ios/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.7-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Syzygy-Hub/.github/main/brand/assets/banners/syzygy-banner-dark-1200.png">
@@ -30,6 +30,11 @@ Core infrastructure modules for the Syzygy iOS ecosystem — dependency injectio
 `AppLifecycleTracker`, `Debouncer`, and `Throttler` may be used from any thread or task.
 `DeepLinkParser` is a value type: register its patterns before sharing it.
 
+`ContainerError`, `ConfigError` and `FeatureFlagError` are Foundation `SyzygyError`s, with a `code`, `message` and `severity`.
+
+`Logger(timeProvider:)`, `DefaultScheduler(timeProvider:)` and `Throttler(interval:timeProvider:)` take a Foundation
+`TimeProvider`, for tests and demos; without one they use the system clock.
+
 ---
 
 ## Installation
@@ -38,7 +43,7 @@ Add the dependency in your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Syzygy-Hub/syzygy-core-ios", from: "3.5.0")
+    .package(url: "https://github.com/Syzygy-Hub/syzygy-core-ios", from: "3.5.7")
 ]
 ```
 

@@ -31,6 +31,26 @@ public enum ConfigError: Error, Sendable, Equatable {
     case typeMismatch(key: String, expected: String, actual: String)
 }
 
+extension ConfigError: SyzygyError {
+    /// `type_mismatch`.
+    public var code: SyzygyErrorCode { "type_mismatch" }
+
+    /// What went wrong, naming the key and both types.
+    public var message: String {
+        switch self {
+        case let .typeMismatch(key, expected, actual):
+            return "Key \(key) holds \(actual), not \(expected)."
+        }
+    }
+
+    /// Always `.error`.
+    public var severity: SyzygyErrorSeverity { .error }
+    /// Always `nil`.
+    public var underlyingError: (any Error)? { nil }
+    /// `nil`, so that `localizedDescription` reads as it did in 3.5.0.
+    public var errorDescription: String? { nil }
+}
+
 /// In-memory configuration registry with typed access and environment-specific overlays.
 public final class ConfigRegistry: @unchecked Sendable {
     private let lock = NSLock()

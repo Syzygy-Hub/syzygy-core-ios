@@ -2,6 +2,7 @@
 // Debounce, throttle, delayed execution, and cancellable tasks.
 
 import Foundation
+import SyzygyFoundation
 
 /// A cancellable handle for a scheduled operation.
 public protocol CancellableTask: Sendable {
@@ -25,20 +26,56 @@ public protocol SchedulerProtocol: Sendable {
 /// Default scheduler using Swift concurrency `Task.sleep`.
 @available(iOS 13.0, macOS 10.15, tvOS 13.0, watchOS 6.0, *)
 public final class DefaultScheduler: SchedulerProtocol, Sendable {
-    /// Creates a default scheduler.
-    public init() {}
+    /// How often an injected clock is read while waiting.
+    private static let clockCheckInterval = Duration.milliseconds(10)
+
+    private let timeProvider: (any TimeProvider)?
+
+    /// Creates a default scheduler that waits on the system clock.
+    public init() {
+        self.timeProvider = nil
+    }
+
+    /// Creates a scheduler that times delays by the given clock.
+    ///
+    /// An action runs once the clock has moved `delay` past the time it was scheduled, so a
+    /// clock that stands still never runs it. The clock is read every 10 milliseconds or sooner.
+    /// - Parameter timeProvider: The clock to read.
+    public init(timeProvider: any TimeProvider) {
+        self.timeProvider = timeProvider
+    }
 
     /// Schedules an action after the specified delay.
     @discardableResult
     public func schedule(after delay: Duration, action: @escaping @Sendable () -> Void) -> CancellableTask {
         let handle = TaskHandle()
+        let timeProvider = timeProvider
+        // Read here, not in the task, so that the delay starts now.
+        let start = timeProvider?.now()
         let task = Task {
-            try await Task.sleep(for: delay)
+            if let timeProvider, let start {
+                try await Self.wait(delay, from: start, on: timeProvider)
+            } else {
+                try await Task.sleep(for: delay)
+            }
             guard !Task.isCancelled else { return }
             action()
         }
         handle.setTask(task)
         return handle
+    }
+
+    private static func wait(
+        _ delay: Duration,
+        from start: SyzygyTimestamp,
+        on timeProvider: any TimeProvider
+    ) async throws {
+        while true {
+            let elapsed = timeProvider.now().millisecondsSinceEpoch - start.millisecondsSinceEpoch
+            let remaining = delay - .milliseconds(elapsed)
+            guard remaining > .zero else { return }
+            try await Task.sleep(for: min(remaining, clockCheckInterval))
+        }
     }
 }
 
@@ -151,6 +188,17 @@ public final class Throttler: @unchecked Sendable {
     ) {
         self.interval = interval
         self.clock = clock
+    }
+
+    /// Creates a throttler that measures the interval on the given clock.
+    /// - Parameters:
+    ///   - interval: The minimum interval between executions.
+    ///   - timeProvider: The clock to read.
+    public convenience init(interval: Duration, timeProvider: any TimeProvider) {
+        let origin = ContinuousClock.now
+        self.init(interval: interval) {
+            origin.advanced(by: .milliseconds(timeProvider.now().millisecondsSinceEpoch))
+        }
     }
 
     /// Executes the action only if enough time has passed since the last execution.

@@ -2,6 +2,7 @@
 // Thread-safe dependency injection container with singleton, transient, and scoped lifetimes.
 
 import Foundation
+import SyzygyFoundation
 
 /// Lifetime scope for a registered dependency.
 public enum Lifetime: Sendable {
@@ -19,6 +20,31 @@ public enum ContainerError: Error, Sendable, Equatable {
     case notRegistered(String)
     /// A circular dependency was detected during resolution.
     case circularDependency(String)
+}
+
+extension ContainerError: SyzygyError {
+    /// `not_registered` or `circular_dependency`.
+    public var code: SyzygyErrorCode {
+        switch self {
+        case .notRegistered: return "not_registered"
+        case .circularDependency: return "circular_dependency"
+        }
+    }
+
+    /// What went wrong, naming the type.
+    public var message: String {
+        switch self {
+        case .notRegistered(let type): return "Nothing is registered for \(type)."
+        case .circularDependency(let type): return "Circular dependency while resolving \(type)."
+        }
+    }
+
+    /// Always `.error`.
+    public var severity: SyzygyErrorSeverity { .error }
+    /// Always `nil`.
+    public var underlyingError: (any Error)? { nil }
+    /// `nil`, so that `localizedDescription` reads as it did in 3.5.0.
+    public var errorDescription: String? { nil }
 }
 
 /// A dependency injection container, isolated as an actor.
