@@ -65,4 +65,43 @@ struct ClockTests {
         throttler.call { values.mutate { $0.append(3) } }
         #expect(values.value == [1, 3])
     }
+
+    @Test func debouncerFollowsItsClock() async throws {
+        let clock = ManualTimeProvider()
+        let executed = Box(false)
+        let debouncer = Debouncer(delay: .seconds(3600), timeProvider: clock)
+        debouncer.call { executed.mutate { $0 = true } }
+        clock.advance(by: 3_599_999)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!executed.value)
+        clock.advance(by: 1)
+        #expect(await eventually { executed.value })
+    }
+
+    @Test func throttlerRunsWhenItsClockMovedBack() {
+        let clock = ManualTimeProvider()
+        let throttler = Throttler(interval: .seconds(10), timeProvider: clock)
+        let values = Box<[Int]>([])
+        throttler.call { values.mutate { $0.append(1) } }
+        clock.advance(by: -60_000)
+        throttler.call { values.mutate { $0.append(2) } }
+        clock.advance(by: 1)
+        throttler.call { values.mutate { $0.append(3) } }
+        #expect(values.value == [1, 2])
+    }
+
+    @Test func shorthandsStampFromTheLoggersClock() {
+        let clock = ManualTimeProvider()
+        let spy = TimestampSpy()
+        let logger = Logger(timeProvider: clock)
+        logger.addDestination(spy)
+        logger.info("direct")
+        let erased: any LoggerProtocol = logger
+        erased.debug("a")
+        erased.info("b", metadata: ["k": "v"])
+        erased.warning("c")
+        erased.error("d")
+        erased.critical("e")
+        #expect(spy.stamps.value == Array(repeating: 1_000_000, count: 6))
+    }
 }

@@ -79,8 +79,8 @@ public final class Logger: @unchecked Sendable {
     }
 
     /// Creates a new logger with no destinations.
-    /// - Parameter timeProvider: The clock for entries that have no timestamp.
-    ///   `LoggerProtocol`'s `debug`, `info` and other shorthands stamp entries themselves.
+    /// - Parameter timeProvider: The clock for entries that have no timestamp, including those
+    ///   from `debug`, `info`, `warning`, `error` and `critical`.
     public init(timeProvider: any TimeProvider) {
         self.timeProvider = timeProvider
     }
@@ -134,5 +134,14 @@ extension Logger: LoggerProtocol {
     /// `SyzygyFoundation.LogLevel`, no level mapping is required.
     public func log(_ entry: SyzygyFoundation.LogEntry) {
         log(entry.level, entry.message, metadata: entry.metadata, timestamp: entry.timestamp, error: entry.error)
+    }
+}
+
+// MARK: - Foundation TimestampingLogger conformance
+
+extension Logger: TimestampingLogger {
+    /// The logger's clock, which `debug`, `info` and the other shorthands stamp from.
+    public func currentTimestamp() -> SyzygyFoundation.SyzygyTimestamp {
+        timeProvider.now()
     }
 }

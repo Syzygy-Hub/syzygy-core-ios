@@ -7,11 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.5.7] - 2026-12-28
+## [3.5.7] - 2026-12-29
 
 ### Added
 - `ContainerError`, `ConfigError` and `FeatureFlagError` conform to Foundation's `SyzygyError`
-- `Logger(timeProvider:)`, `DefaultScheduler(timeProvider:)` and `Throttler(interval:timeProvider:)`
+- `Logger(timeProvider:)`, `DefaultScheduler(timeProvider:)`, `Debouncer(delay:timeProvider:)` and `Throttler(interval:timeProvider:)`
+- `Logger` is a Foundation `TimestampingLogger`, so `debug`, `info` and the other shorthands use its clock
 
 ## [3.5.0] - 2026-12-25
 

@@ -129,6 +129,17 @@ public final class Debouncer: @unchecked Sendable {
         self.scheduler = scheduler
     }
 
+    /// Creates a debouncer whose quiet period is measured on the given clock.
+    ///
+    /// The action runs once the clock has moved `delay` past the last call, so a clock that stands
+    /// still never runs it.
+    /// - Parameters:
+    ///   - delay: The quiet period duration before executing.
+    ///   - timeProvider: The clock to read.
+    public convenience init(delay: Duration, timeProvider: any TimeProvider) {
+        self.init(delay: delay, scheduler: DefaultScheduler(timeProvider: timeProvider))
+    }
+
     /// Schedules the action, cancelling any previously pending action.
     /// - Parameter action: The action to debounce.
     public func call(_ action: @escaping @Sendable () -> Void) {
@@ -170,7 +181,8 @@ public final class Debouncer: @unchecked Sendable {
 /// Throttles rapid calls, allowing execution at most once per interval.
 ///
 /// The first call runs immediately on the caller's thread. Calls within the interval are
-/// dropped: they are never queued or run later.
+/// dropped: they are never queued or run later. A clock that has moved back since the last run
+/// lets the next call run.
 public final class Throttler: @unchecked Sendable {
     private let interval: Duration
     private let clock: @Sendable () -> ContinuousClock.Instant
@@ -206,7 +218,7 @@ public final class Throttler: @unchecked Sendable {
     public func call(_ action: @escaping @Sendable () -> Void) {
         let now = clock()
         lock.lock()
-        if let last = lastExecution, now - last < interval {
+        if let last = lastExecution, now >= last, now - last < interval {
             lock.unlock()
             return
         }

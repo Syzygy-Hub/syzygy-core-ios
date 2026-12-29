@@ -9,33 +9,31 @@
 
 Core infrastructure modules for the Syzygy iOS ecosystem — dependency injection, state management, event bus, logging, feature flags, navigation, validation, configuration, app lifecycle, and scheduling.
 
----
+## About
 
-## Modules
+syzygy-core-ios is the infrastructure layer for Syzygy iOS apps: dependency injection, state, events, logging, feature flags, navigation, validation, configuration, lifecycle tracking and scheduling. It builds on Foundation's contracts and depends on no other Syzygy layer. Use the modules you need; each one is plain in-memory code that you can construct and test on its own.
 
-| Module | Description |
-|---|---|
-| **DI** | Actor-based dependency injection container with singleton, transient, and scoped lifetimes, child containers, and cycle detection |
-| **State** | State stores with reducers, selectors, and `AsyncStream` observation |
-| **EventBus** | Typed publish/subscribe with ordered, asynchronous delivery and cancellable subscriptions |
-| **Logging** | Levelled, timestamped logging routed to pluggable destinations |
-| **FeatureFlags** | Typed flags with in-memory base values and overrides |
-| **Navigation** | Navigation stack with route guards, and deep link URL parsing |
-| **Validation** | Built-in string rules and a validation pipeline on Foundation's `ValidationRule` |
-| **Configuration** | In-memory config registry with per-environment values and typed access |
-| **Lifecycle** | App lifecycle state tracking and observers |
-| **Scheduling** | Delayed execution, debounce, and throttle |
+### Ecosystem
 
-`Container`, `EventBus`, `StateStore`, `Router`, `Logger`, `ConfigRegistry`, `InMemoryFeatureFlagProvider`,
-`AppLifecycleTracker`, `Debouncer`, and `Throttler` may be used from any thread or task.
-`DeepLinkParser` is a value type: register its patterns before sharing it.
+Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architecture](https://github.com/Syzygy-Hub/.github/blob/main/engineering/architecture/syzygy-ecosystem.md).
 
-`ContainerError`, `ConfigError` and `FeatureFlagError` are Foundation `SyzygyError`s, with a `code`, `message` and `severity`.
+## Platforms
 
-`Logger(timeProvider:)`, `DefaultScheduler(timeProvider:)` and `Throttler(interval:timeProvider:)` take a Foundation
-`TimeProvider`, for tests and demos; without one they use the system clock.
+| Platform | Min Version | Package Manager | Status |
+|---|---|---|---|
+| iOS | 17.0+ (macOS 14.0+) | SPM | ✅ Supported |
 
----
+## Requirements
+
+- iOS 17.0+ / macOS 14.0+
+- Swift 6.0+
+- Xcode 16.0+
+
+### Dependencies
+
+| Package | Version | Purpose |
+|---|---|---|
+| [syzygy-foundation-ios](https://github.com/Syzygy-Hub/syzygy-foundation-ios) | 3.5.0+ | Foundation contracts, primitives, and shared types |
 
 ## Installation
 
@@ -58,7 +56,47 @@ Then add `SyzygyCore` to your target's dependencies:
 )
 ```
 
----
+## Architecture
+
+**Module structure:**
+
+- `SyzygyCore` — one library target; a folder per module
+
+**Depends on:** syzygy-foundation-ios
+
+**Used by:** apps, such as syzygy-base-ios
+
+## Modules
+
+| Module | Description |
+|---|---|
+| **DI** | Actor-based dependency injection container with singleton, transient, and scoped lifetimes, child containers, and cycle detection |
+| **State** | State stores with reducers, selectors, and `AsyncStream` observation |
+| **EventBus** | Typed publish/subscribe with ordered, asynchronous delivery and cancellable subscriptions |
+| **Logging** | Levelled, timestamped logging routed to pluggable destinations |
+| **FeatureFlags** | Typed flags with in-memory base values and overrides |
+| **Navigation** | Navigation stack with route guards, and deep link URL parsing |
+| **Validation** | Built-in string rules and a validation pipeline on Foundation's `ValidationRule` |
+| **Configuration** | In-memory config registry with per-environment values and typed access |
+| **Lifecycle** | App lifecycle state tracking and observers |
+| **Scheduling** | Delayed execution, debounce, and throttle |
+
+### Errors
+
+`ContainerError`, `ConfigError` and `FeatureFlagError` are Foundation `SyzygyError`s, with a `code` (`type_mismatch`, `not_registered` or `circular_dependency`), `message` and `severity`.
+
+### Clock
+
+`Logger(timeProvider:)`, `DefaultScheduler(timeProvider:)`, `Debouncer(delay:timeProvider:)` and
+`Throttler(interval:timeProvider:)` take a Foundation `TimeProvider`, for tests and demos; without one they use the
+system clock. With your clock, moving it forward runs what is due within about 10 ms; a `Throttler` also runs when the
+clock has moved back. `Logger`'s `debug`, `info` and other shorthands stamp entries from its clock.
+
+### After dispose
+
+Use after `dispose()` is as in 3.5.0: a disposed `Container` has no registrations of its own, so `resolve` throws
+`ContainerError.notRegistered` unless a parent has the type; a disposed `StateStore` ignores actions, keeps
+`currentState` readable, and `observe()` emits it and finishes.
 
 ## Usage
 
@@ -246,30 +284,30 @@ final class SearchField: Sendable {
 }
 ```
 
----
+## Platform Notes
 
-## Requirements
+- `Container`, `EventBus`, `StateStore`, `Router`, `Logger`, `ConfigRegistry`, `InMemoryFeatureFlagProvider`,
+`AppLifecycleTracker`, `Debouncer`, and `Throttler` may be used from any thread or task. `DeepLinkParser` is a value type: register its patterns before sharing it.
+- The scheduling and event APIs work with Swift concurrency; `StateStore.observe()` returns an `AsyncStream`
+- `AppLifecycleTracker.fromNotificationCenter()` is available where UIKit is (see Logging and lifecycle)
 
-- iOS 17.0+ / macOS 14.0+
-- Swift 6.0+
-- Xcode 16.0+
+## Contributing
 
----
+Contributions are welcome. Please follow the [Syzygy engineering standards](https://github.com/Syzygy-Hub/.github/tree/main/engineering/standards) when submitting pull requests.
 
-## Dependencies
+## Releases
 
-| Package | Version | Purpose |
-|---|---|---|
-| [syzygy-foundation-ios](https://github.com/Syzygy-Hub/syzygy-foundation-ios) | 3.5.0+ | Foundation contracts, primitives, and shared types |
+Releases follow a tag-based flow:
 
----
+1. Create a `release/X.X.X` branch
+2. Bump the version in `syzygy.yml` and the README badge (SPM takes the version from the tag), and update `CHANGELOG.md`
+3. Open a PR to `main` and wait for CI to pass
+4. Merge the PR
+5. Push the tag: `git tag X.X.X` and `git push origin X.X.X`
+6. CI validates the tag and creates the GitHub Release.
 
-## Ecosystem
-
-This repo is part of the **Syzygy** cross-platform mobile ecosystem. See the [ecosystem architecture](https://github.com/Syzygy-Hub/.github/blob/main/engineering/architecture/syzygy-ecosystem.md) for how the layers fit together.
-
----
+See the [Syzygy Release Standard](https://github.com/Syzygy-Hub/.github/blob/main/engineering/standards/release-standard.md).
 
 ## License
 
-MIT. Copyright (c) 2026 [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).
+MIT, [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).
