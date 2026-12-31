@@ -1,4 +1,4 @@
-[![iOS](https://img.shields.io/badge/iOS-Swift-7F77DD?style=flat)](https://developer.apple.com/ios/) [![Swift](https://img.shields.io/badge/Swift-6.0-1D9E75?logo=swift&logoColor=white&style=flat)](https://swift.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-core-ios/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.0-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
+[![iOS](https://img.shields.io/badge/iOS-Swift-7F77DD?style=flat)](https://developer.apple.com/ios/) [![Swift](https://img.shields.io/badge/Swift-6.0-1D9E75?logo=swift&logoColor=white&style=flat)](https://swift.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-core-ios/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.7-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-core-ios/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Syzygy-Hub/.github/main/brand/assets/banners/syzygy-banner-dark-1200.png">
@@ -9,7 +9,62 @@
 
 Core infrastructure modules for the Syzygy iOS ecosystem — dependency injection, state management, event bus, logging, feature flags, navigation, validation, configuration, app lifecycle, and scheduling.
 
----
+## About
+
+syzygy-core-ios is the infrastructure layer for Syzygy iOS apps: dependency injection, state, events, logging, feature flags, navigation, validation, configuration, lifecycle tracking and scheduling. It builds on Foundation's contracts and depends on no other Syzygy layer. Use the modules you need; each one is plain in-memory code that you can construct and test on its own.
+
+### Ecosystem
+
+Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architecture](https://github.com/Syzygy-Hub/.github/blob/main/engineering/architecture/syzygy-ecosystem.md).
+
+## Platforms
+
+| Platform | Min Version | Package Manager | Status |
+|---|---|---|---|
+| iOS | 17.0+ (macOS 14.0+) | SPM | ✅ Supported |
+
+## Requirements
+
+- iOS 17.0+ / macOS 14.0+
+- Swift 6.0+
+- Xcode 16.0+
+
+### Dependencies
+
+| Package | Version | Purpose |
+|---|---|---|
+| [syzygy-foundation-ios](https://github.com/Syzygy-Hub/syzygy-foundation-ios) | 3.5.7+ | Foundation contracts, primitives, and shared types |
+
+## Installation
+
+Add the dependency in your `Package.swift`:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/Syzygy-Hub/syzygy-core-ios", from: "3.5.7")
+]
+```
+
+Then add `SyzygyCore` to your target's dependencies:
+
+```swift
+.target(
+    name: "YourTarget",
+    dependencies: [
+        .product(name: "SyzygyCore", package: "syzygy-core-ios")
+    ]
+)
+```
+
+## Architecture
+
+**Module structure:**
+
+- `SyzygyCore` — one library target; a folder per module
+
+**Depends on:** syzygy-foundation-ios
+
+**Used by:** apps, such as syzygy-base-ios
 
 ## Modules
 
@@ -26,34 +81,22 @@ Core infrastructure modules for the Syzygy iOS ecosystem — dependency injectio
 | **Lifecycle** | App lifecycle state tracking and observers |
 | **Scheduling** | Delayed execution, debounce, and throttle |
 
-`Container`, `EventBus`, `StateStore`, `Router`, `Logger`, `ConfigRegistry`, `InMemoryFeatureFlagProvider`,
-`AppLifecycleTracker`, `Debouncer`, and `Throttler` may be used from any thread or task.
-`DeepLinkParser` is a value type: register its patterns before sharing it.
+### Errors
 
----
+`ContainerError`, `ConfigError` and `FeatureFlagError` are Foundation `SyzygyError`s, with a `code` (`type_mismatch`, `not_registered` or `circular_dependency`), `message` and `severity`.
 
-## Installation
+### Clock
 
-Add the dependency in your `Package.swift`:
+`Logger(timeProvider:)`, `DefaultScheduler(timeProvider:)`, `Debouncer(delay:timeProvider:)` and
+`Throttler(interval:timeProvider:)` take a Foundation `TimeProvider`, for tests and demos; without one they use the
+system clock. With your clock, moving it forward runs what is due within about 10 ms; a `Throttler` also runs when the
+clock has moved back. `Logger`'s `debug`, `info` and other shorthands stamp entries from its clock.
 
-```swift
-dependencies: [
-    .package(url: "https://github.com/Syzygy-Hub/syzygy-core-ios", from: "3.5.0")
-]
-```
+### After dispose
 
-Then add `SyzygyCore` to your target's dependencies:
-
-```swift
-.target(
-    name: "YourTarget",
-    dependencies: [
-        .product(name: "SyzygyCore", package: "syzygy-core-ios")
-    ]
-)
-```
-
----
+Use after `dispose()` is as in 3.5.0: a disposed `Container` has no registrations of its own, so `resolve` throws
+`ContainerError.notRegistered` unless a parent has the type; a disposed `StateStore` ignores actions, keeps
+`currentState` readable, and `observe()` emits it and finishes.
 
 ## Usage
 
@@ -241,30 +284,30 @@ final class SearchField: Sendable {
 }
 ```
 
----
+## Platform Notes
 
-## Requirements
+- `Container`, `EventBus`, `StateStore`, `Router`, `Logger`, `ConfigRegistry`, `InMemoryFeatureFlagProvider`,
+`AppLifecycleTracker`, `Debouncer`, and `Throttler` may be used from any thread or task. `DeepLinkParser` is a value type: register its patterns before sharing it.
+- The scheduling and event APIs work with Swift concurrency; `StateStore.observe()` returns an `AsyncStream`
+- `AppLifecycleTracker.fromNotificationCenter()` is available where UIKit is (see Logging and lifecycle)
 
-- iOS 17.0+ / macOS 14.0+
-- Swift 6.0+
-- Xcode 16.0+
+## Contributing
 
----
+Contributions are welcome. Please follow the [Syzygy engineering standards](https://github.com/Syzygy-Hub/.github/tree/main/engineering/standards) when submitting pull requests.
 
-## Dependencies
+## Releases
 
-| Package | Version | Purpose |
-|---|---|---|
-| [syzygy-foundation-ios](https://github.com/Syzygy-Hub/syzygy-foundation-ios) | 3.5.0+ | Foundation contracts, primitives, and shared types |
+Releases follow a tag-based flow:
 
----
+1. Create a `release/X.X.X` branch
+2. Bump the version in `syzygy.yml` and the README badge (SPM takes the version from the tag), and update `CHANGELOG.md`
+3. Open a PR to `main` and wait for CI to pass
+4. Merge the PR
+5. Push the tag: `git tag X.X.X` and `git push origin X.X.X`
+6. CI validates the tag and creates the GitHub Release.
 
-## Ecosystem
-
-This repo is part of the **Syzygy** cross-platform mobile ecosystem. See the [ecosystem architecture](https://github.com/Syzygy-Hub/.github/blob/main/engineering/architecture/syzygy-ecosystem.md) for how the layers fit together.
-
----
+See the [Syzygy Release Standard](https://github.com/Syzygy-Hub/.github/blob/main/engineering/standards/release-standard.md).
 
 ## License
 
-MIT. Copyright (c) 2026 [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).
+MIT, [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).

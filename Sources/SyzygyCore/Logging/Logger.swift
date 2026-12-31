@@ -71,8 +71,19 @@ public final class Logger: @unchecked Sendable {
     private let lock = NSLock()
     private var destinations: [(destination: any LogDestination, minLevel: LogLevel)] = []
 
+    private let timeProvider: any TimeProvider
+
+    /// Creates a new logger with no destinations, stamping entries from the system clock.
+    public init() {
+        self.timeProvider = SystemTimeProvider()
+    }
+
     /// Creates a new logger with no destinations.
-    public init() {}
+    /// - Parameter timeProvider: The clock for entries that have no timestamp, including those
+    ///   from `debug`, `info`, `warning`, `error` and `critical`.
+    public init(timeProvider: any TimeProvider) {
+        self.timeProvider = timeProvider
+    }
 
     /// Adds a destination that receives messages at or above the specified minimum level.
     /// - Parameters:
@@ -90,7 +101,7 @@ public final class Logger: @unchecked Sendable {
     ///   - level: The severity level of the message.
     ///   - message: The log message.
     ///   - metadata: Optional key-value metadata to attach.
-    ///   - timestamp: The time of the entry (default: now).
+    ///   - timestamp: The time of the entry (default: the logger's clock).
     ///   - error: Optional underlying error to attach.
     public func log(
         _ level: LogLevel,
@@ -99,7 +110,7 @@ public final class Logger: @unchecked Sendable {
         timestamp: SyzygyFoundation.SyzygyTimestamp? = nil,
         error: (any Error)? = nil
     ) {
-        let entryTime = timestamp ?? .now()
+        let entryTime = timestamp ?? timeProvider.now()
         lock.lock()
         let dests = destinations
         lock.unlock()
@@ -123,5 +134,14 @@ extension Logger: LoggerProtocol {
     /// `SyzygyFoundation.LogLevel`, no level mapping is required.
     public func log(_ entry: SyzygyFoundation.LogEntry) {
         log(entry.level, entry.message, metadata: entry.metadata, timestamp: entry.timestamp, error: entry.error)
+    }
+}
+
+// MARK: - Foundation TimestampingLogger conformance
+
+extension Logger: TimestampingLogger {
+    /// The logger's clock, which `debug`, `info` and the other shorthands stamp from.
+    public func currentTimestamp() -> SyzygyFoundation.SyzygyTimestamp {
+        timeProvider.now()
     }
 }

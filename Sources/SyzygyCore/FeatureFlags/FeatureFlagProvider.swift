@@ -2,6 +2,7 @@
 // Typed feature flags with providers and in-memory overrides.
 
 import Foundation
+import SyzygyFoundation
 
 /// Defines a feature flag with a key, default value, and description.
 public struct FeatureFlag<Value: Sendable>: Sendable {
@@ -28,6 +29,26 @@ public struct FeatureFlag<Value: Sendable>: Sendable {
 public enum FeatureFlagError: Error, Sendable, Equatable {
     /// The stored value cannot be read as the flag's type.
     case typeMismatch(key: String, expected: String, actual: String)
+}
+
+extension FeatureFlagError: SyzygyError {
+    /// `type_mismatch`.
+    public var code: SyzygyErrorCode { "type_mismatch" }
+
+    /// What went wrong, naming the flag and both types.
+    public var message: String {
+        switch self {
+        case let .typeMismatch(key, expected, actual):
+            return "Flag \(key) holds \(actual), not \(expected)."
+        }
+    }
+
+    /// Always `.error`.
+    public var severity: SyzygyErrorSeverity { .error }
+    /// Always `nil`.
+    public var underlyingError: (any Error)? { nil }
+    /// `nil`, so that `localizedDescription` reads as it did in 3.5.0.
+    public var errorDescription: String? { nil }
 }
 
 /// A provider that resolves feature flag values.
