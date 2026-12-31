@@ -33,7 +33,7 @@ Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architect
 
 | Package | Version | Purpose |
 |---|---|---|
-| [syzygy-foundation-ios](https://github.com/Syzygy-Hub/syzygy-foundation-ios) | 3.5.0+ | Foundation contracts, primitives, and shared types |
+| [syzygy-foundation-ios](https://github.com/Syzygy-Hub/syzygy-foundation-ios) | 3.5.7+ | Foundation contracts, primitives, and shared types |
 
 ## Installation
 
