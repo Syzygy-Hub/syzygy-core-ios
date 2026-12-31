@@ -14,3 +14,4 @@ jobs:
     with:
       breaking_check: true
       coverage: false
+      test_ios_simulator: true
